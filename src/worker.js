@@ -330,7 +330,7 @@ async function readJson(request) {
 
 function listFamilies(state) {
   const result = rows(state, `SELECT u.id AS parent_id, u.name AS parent_name, u.email AS parent_email,
-    u.country AS parent_country, u.curriculum AS parent_curriculum, u.created_at AS parent_created_at,
+    u.country AS parent_country, u.curriculum AS parent_curriculum, u.roles AS parent_roles, u.created_at AS parent_created_at,
     s.id AS student_id, s.name AS student_name, s.country AS student_country,
     s.curriculum AS student_curriculum, s.level AS student_level, s.grade AS student_grade
     FROM users u LEFT JOIN students s ON s.parent_id = u.id
@@ -341,7 +341,7 @@ function listFamilies(state) {
       families.set(row.parent_id, {
         id: row.parent_id, name: row.parent_name, email: row.parent_email,
         country: row.parent_country, curriculum: row.parent_curriculum,
-        created_at: row.parent_created_at, learners: [],
+        roles: parseArray(row.parent_roles), created_at: row.parent_created_at, learners: [],
       });
     }
     if (row.student_id != null) {
@@ -387,7 +387,7 @@ function getStoreData(request, state, url) {
   }
   if (url.pathname === "/api/managers") {
     if (user.role !== "manager") return response({ error: "Manager access required" }, 403);
-    return response(rows(state, "SELECT id, name, email, roles, created_at FROM users WHERE role = 'manager' ORDER BY id"));
+    return response(rows(state, "SELECT id, name, email, roles, created_at FROM users WHERE role = 'manager' OR roles LIKE '%\"manager\"%' ORDER BY id"));
   }
   if (url.pathname === "/api/teacher/availability") {
     if (user.role !== "teacher") return response({ error: "This action is not available for your account" }, 403);
@@ -1066,7 +1066,7 @@ async function handleStoreRequest(request, state, env) {
       return response({ error: "Manager roles can include manager and parent only" }, 400);
     }
     const target = rows(state, "SELECT id, role, roles FROM users WHERE id = ?", Number(managerRolesMatch[1]))[0];
-    if (!target || target.role !== "manager") return response({ error: "Manager account not found" }, 404);
+    if (!target || !["manager", "parent"].includes(target.role)) return response({ error: "Account not found" }, 404);
     const existingRoles = parseArray(target.roles);
     const mergedRoles = [...new Set([target.role, ...existingRoles, ...roles])];
     state.storage.sql.exec("UPDATE users SET roles = ? WHERE id = ?", JSON.stringify(mergedRoles), target.id);

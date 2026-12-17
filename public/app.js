@@ -444,7 +444,8 @@ function familyDirectoryView() {
       const learnerRequests = requests.filter(request => String(request.parent_id) === String(family.id) && String(request.student_id) === String(learner.id));
       return `<div class="family-learner"><div><strong>${escapeHtml(learner.name)}</strong><span>${escapeHtml(learner.level)} · ${escapeHtml(learner.grade)} · ${escapeHtml(learner.country)} · ${escapeHtml(learner.curriculum)}</span></div>${learnerRequests.length ? learnerRequests.map(request => `<div class="family-request"><span>${escapeHtml(request.subject)} · ${escapeHtml(request.location_label)} · ${escapeHtml(request.status)}</span><button class="match-button" data-action="view-request" data-request="${request.id}">Recommend teachers</button></div>`).join("") : `<span class="family-no-request">No tutoring request yet</span>`}</div>`;
     }).join("");
-    return `<article class="panel family-card" data-family-card data-search="${escapeHtml(`${family.name} ${family.email} ${family.learners.map(learner => learner.name).join(" ")}`.toLowerCase())}" data-country="${escapeHtml(family.country)}"><div class="panel-head"><div><h2>${escapeHtml(family.name)}</h2><p><a href="mailto:${escapeHtml(family.email)}">${escapeHtml(family.email)}</a></p></div><span class="tag">${escapeHtml(family.country)} · ${escapeHtml(family.curriculum)}</span></div><div class="family-learners">${learnerCards || `<div class="empty">No learner profiles have been added.</div>`}</div></article>`;
+    const hasManagerRole = (family.roles || []).includes("manager");
+    return `<article class="panel family-card" data-family-card data-search="${escapeHtml(`${family.name} ${family.email} ${family.learners.map(learner => learner.name).join(" ")}`.toLowerCase())}" data-country="${escapeHtml(family.country)}"><div class="panel-head"><div><h2>${escapeHtml(family.name)}</h2><p><a href="mailto:${escapeHtml(family.email)}">${escapeHtml(family.email)}</a></p></div><span class="tag">${escapeHtml(family.country)} · ${escapeHtml(family.curriculum)}</span></div>${hasManagerRole ? `<span class="status verified">Manager + Parent</span>` : `<button class="match-button" data-action="family-enable-manager" data-family="${family.id}">Enable manager role</button>`}<div class="family-learners">${learnerCards || `<div class="empty">No learner profiles have been added.</div>`}</div></article>`;
   }).join("");
   return `${heading("Families and learners.", "See each registered parent alongside their learners and open requests. Recommend qualified teachers from a learner's request.")}<section class="panel"><div class="filter-row"><input class="form-control" id="familySearch" type="search" placeholder="Search parent or learner"><select class="form-control" id="familyCountry"><option value="">All countries</option>${Object.keys(curriculaByCountry).map(country => `<option>${escapeHtml(country)}</option>`).join("")}</select><span class="tag">${families.length} families · ${families.reduce((count, family) => count + family.learners.length, 0)} learners</span></div><div class="family-directory">${cards || `<div class="empty">Registered parent accounts will appear here.</div>`}</div></section>`;
 }
@@ -975,6 +976,11 @@ async function handleAction(action) {
       activeSection = null;
       await refreshData();
       render();
+    } else if (name === "family-enable-manager") {
+      await api(`/api/managers/${action.dataset.family}/roles`, { method: "POST", body: JSON.stringify({ roles: ["manager", "parent"] }) });
+      await refreshData();
+      render();
+      showToast("Manager role enabled for this parent account.");
     } else if (name === "manager-enable-parent") {
       const manager = managers.find(item => String(item.id) === String(action.dataset.manager));
       if (!manager) return;
