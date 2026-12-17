@@ -28,6 +28,7 @@ export class ReraStore {
       for (const [name, definition] of [
         ["reset_token_hash", "TEXT"],
         ["reset_expires_at", "TEXT"],
+        ["roles", "TEXT NOT NULL DEFAULT '[]'"],
         ["subjects", "TEXT NOT NULL DEFAULT '[]'"],
         ["levels", "TEXT NOT NULL DEFAULT '[]'"],
         ["address_city", "TEXT NOT NULL DEFAULT ''"],
@@ -49,11 +50,25 @@ export class ReraStore {
         SET verification_expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+48 hours')
         WHERE email_verified = 0 AND verification_token IS NOT NULL AND verification_expires_at IS NULL`,
       );
+      for (const user of this.state.storage.sql.exec("SELECT id, role, roles FROM users").toArray()) {
+        let roles = parseArray(user.roles);
+        if (!roles.length) {
+          roles = [user.role];
+          this.state.storage.sql.exec("UPDATE users SET roles = ? WHERE id = ?", JSON.stringify(roles), user.id);
+        } else if (!roles.includes(user.role)) {
+          roles.push(user.role);
+          this.state.storage.sql.exec("UPDATE users SET roles = ? WHERE id = ?", JSON.stringify(roles), user.id);
+        }
+      }
       this.state.storage.sql.exec(`CREATE TABLE IF NOT EXISTS sessions (
         token TEXT PRIMARY KEY,
         user_id INTEGER NOT NULL,
         expires_at TEXT NOT NULL
       )`);
+      const sessionColumns = this.state.storage.sql.exec("PRAGMA table_info(sessions)").toArray();
+      if (!sessionColumns.some(column => column.name === "active_role")) {
+        this.state.storage.sql.exec("ALTER TABLE sessions ADD COLUMN active_role TEXT");
+      }
       this.state.storage.sql.exec(`CREATE TABLE IF NOT EXISTS students (
         id INTEGER PRIMARY KEY,
         parent_id INTEGER NOT NULL,
@@ -372,7 +387,7 @@ function getStoreData(request, state, url) {
   }
   if (url.pathname === "/api/managers") {
     if (user.role !== "manager") return response({ error: "Manager access required" }, 403);
-    return response(rows(state, "SELECT id, name, email, created_at FROM users WHERE role = 'manager' ORDER BY id"));
+    return response(rows(state, "SELECT id, name, email, roles, created_at FROM users WHERE role = 'manager' ORDER BY id"));
   }
   if (url.pathname === "/api/teacher/availability") {
     if (user.role !== "teacher") return response({ error: "This action is not available for your account" }, 403);
@@ -547,8 +562,8 @@ async function postStoreData(request, state, url) {
       return response({ error: "An account already exists for this email" }, 409);
     }
     state.storage.sql.exec(
-      `INSERT INTO users (name, email, password_salt, password_hash, role, country, curriculum, email_verified, created_at)
-       VALUES (?, ?, ?, ?, 'manager', ?, ?, 1, ?)`,
+      `INSERT INTO users (name, email, password_salt, password_hash, role, roles, country, curriculum, email_verified, created_at)
+       VALUES (?, ?, ?, ?, 'manager', '[\"manager\"]', ?, ?, 1, ?)`,
       name, email, derived.salt, derived.hash, user.country, user.curriculum, new Date().toISOString(),
     );
     return response({ ok: true }, 201);
@@ -1025,6 +1040,34 @@ async function handleStoreRequest(request, state, env) {
   const url = new URL(request.url);
   if (!["POST", "GET"].includes(request.method)) return response({ error: "Method not allowed" }, 405);
 
+  if (url.pathname === "/api/switch-role" && request.method === "POST") {
+    const access = requireUser(request, state);
+    if (access.error) return access.error;
+    const body = await json(request);
+    const role = String(body.role || "");
+    if (!access.user.roles.includes(role)) return response({ error: "This account does not have that role" }, 403);
+    const token = getSessionToken(request);
+    state.storage.sql.exec("UPDATE sessions SET active_role = ? WHERE token = ?", role, token);
+    return response({ ok: true, role });
+  }
+
+  const managerRolesMatch = url.pathname.match(/^\/api\/managers\/(\d+)\/roles$/);
+  if (managerRolesMatch && request.method === "POST") {
+    const access = requireUser(request, state, ["manager"]);
+    if (access.error) return access.error;
+    const body = await json(request);
+    const roles = Array.isArray(body.roles) ? [...new Set(body.roles.map(role => String(role)))] : [];
+    if (!roles.includes("manager") || roles.some(role => !["manager", "parent"].includes(role))) {
+      return response({ error: "Manager roles can include manager and parent only" }, 400);
+    }
+    const target = rows(state, "SELECT id, role, roles FROM users WHERE id = ?", Number(managerRolesMatch[1]))[0];
+    if (!target || target.role !== "manager") return response({ error: "Manager account not found" }, 404);
+    const existingRoles = parseArray(target.roles);
+    const mergedRoles = [...new Set([target.role, ...existingRoles, ...roles])];
+    state.storage.sql.exec("UPDATE users SET roles = ? WHERE id = ?", JSON.stringify(mergedRoles), target.id);
+    return response({ ok: true, roles: mergedRoles });
+  }
+
   const managerPasswordResetMatch = url.pathname.match(/^\/api\/managers\/(\d+)\/password$/);
   if (managerPasswordResetMatch && request.method === "POST") {
     const access = requireUser(request, state, ["manager"]);
@@ -1034,8 +1077,10 @@ async function handleStoreRequest(request, state, env) {
     const passwordConfirm = String(body.password_confirm || "");
     if (password.length < 12 || password.length > 256) return response({ error: "Use a password between 12 and 256 characters" }, 400);
     if (passwordConfirm && password !== passwordConfirm) return response({ error: "Passwords do not match" }, 400);
-    const target = rows(state, "SELECT id, role FROM users WHERE id = ?", Number(managerPasswordResetMatch[1]))[0];
+    const target = rows(state, "SELECT id, role, password_salt, password_hash FROM users WHERE id = ?", Number(managerPasswordResetMatch[1]))[0];
     if (!target || target.role !== "manager") return response({ error: "Manager account not found" }, 404);
+    const current = await hashPassword(password, target.password_salt);
+    if (current.hash === target.password_hash) return response({ error: "The new password must be different from the current password" }, 400);
     const derived = await hashPassword(password);
     state.storage.sql.exec(
       "UPDATE users SET password_salt = ?, password_hash = ?, reset_token_hash = NULL, reset_expires_at = NULL WHERE id = ?",
@@ -1074,10 +1119,12 @@ async function handleStoreRequest(request, state, env) {
     const tokenHash = await hashResetToken(token);
     const account = rows(
       state,
-      "SELECT id FROM users WHERE reset_token_hash = ? AND reset_expires_at > ?",
+      "SELECT id, password_salt, password_hash FROM users WHERE reset_token_hash = ? AND reset_expires_at > ?",
       tokenHash, new Date().toISOString(),
     )[0];
     if (!account) return response({ error: "This password reset link is invalid or has expired" }, 400);
+    const current = await hashPassword(password, account.password_salt);
+    if (current.hash === account.password_hash) return response({ error: "The new password must be different from the current password" }, 400);
     const derived = await hashPassword(password);
     state.storage.sql.exec(
       "UPDATE users SET password_salt = ?, password_hash = ?, reset_token_hash = NULL, reset_expires_at = NULL WHERE id = ?",
@@ -1127,8 +1174,8 @@ async function handleStoreRequest(request, state, env) {
       return response({ error: "An account already exists for this email" }, 409);
     }
     state.storage.sql.exec(
-      `INSERT INTO users (name, email, password_salt, password_hash, role, country, curriculum, email_verified, created_at)
-       VALUES (?, ?, ?, ?, 'manager', ?, ?, 1, ?)`,
+      `INSERT INTO users (name, email, password_salt, password_hash, role, roles, country, curriculum, email_verified, created_at)
+       VALUES (?, ?, ?, ?, 'manager', '[\"manager\"]', ?, ?, 1, ?)`,
       name, email, derived.salt, derived.hash, country, curriculum, new Date().toISOString(),
     );
     return response({ ok: true, message: "Manager account created. Sign in through the ReRa homepage." }, 201);
@@ -1171,8 +1218,8 @@ async function handleStoreRequest(request, state, env) {
     const verificationToken = crypto.randomUUID();
     const verificationExpiresAt = new Date(Date.now() + VERIFICATION_TTL_MS).toISOString();
     state.storage.sql.exec(
-      "INSERT INTO users (name, email, password_salt, password_hash, role, country, curriculum, subjects, levels, verification_token, verification_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      name, email, derived.salt, derived.hash, role, country, curriculum,
+      "INSERT INTO users (name, email, password_salt, password_hash, role, roles, country, curriculum, subjects, levels, verification_token, verification_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      name, email, derived.salt, derived.hash, role, JSON.stringify([role]), country, curriculum,
       JSON.stringify(role === "teacher" ? subjects : []), JSON.stringify(role === "teacher" ? levels : []),
       verificationToken, verificationExpiresAt, new Date().toISOString(),
     );
@@ -1228,7 +1275,7 @@ async function handleStoreRequest(request, state, env) {
     if (!user.email_verified) return response({ error: "Confirm your email before signing in" }, 403);
 
     const token = crypto.randomUUID() + crypto.randomUUID();
-    state.storage.sql.exec("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)", token, user.id, new Date(Date.now() + 14 * 86400000).toISOString());
+    state.storage.sql.exec("INSERT INTO sessions (token, user_id, expires_at, active_role) VALUES (?, ?, ?, ?)", token, user.id, new Date(Date.now() + 14 * 86400000).toISOString(), user.role);
     return response({ ok: true, role: user.role }, 200, { "Set-Cookie": `rera_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${14 * 86400}` });
   }
 
@@ -1289,11 +1336,15 @@ function getSessionToken(request) {
 function currentUser(request, state) {
   const token = getSessionToken(request);
   if (!token) return null;
-  const result = rows(state, "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?", token, new Date().toISOString());
+  const result = rows(state, "SELECT u.*, s.active_role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?", token, new Date().toISOString());
   if (!result.length) return null;
   const row = result[0];
+  let roles = parseArray(row.roles);
+  if (!roles.length) roles = [row.role];
+  if (!roles.includes(row.role)) roles.push(row.role);
+  const activeRole = roles.includes(row.active_role) ? row.active_role : row.role;
   return {
-    id: row.id, name: row.name, email: row.email, role: row.role, country: row.country, curriculum: row.curriculum,
+    id: row.id, name: row.name, email: row.email, role: activeRole, roles, country: row.country, curriculum: row.curriculum,
     subject_keys: parseArray(row.subjects), subjects: formatTeacherSubjects(row.subjects), levels: parseArray(row.levels), radius_km: row.radius_km,
     available: Boolean(row.available), verified: Boolean(row.verified),
     latitude: row.latitude, longitude: row.longitude,

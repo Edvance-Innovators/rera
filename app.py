@@ -1447,7 +1447,7 @@ def reset_manager_password(email: str) -> None:
     initialize_database()
     email = email.strip().lower()
     with connect_db() as db:
-        user = db.execute("SELECT id, role FROM users WHERE email = ?", (email,)).fetchone()
+        user = db.execute("SELECT id, role, password_hash FROM users WHERE email = ?", (email,)).fetchone()
     if not user or user["role"] != "manager":
         print(f"No manager account exists for {email}.", file=sys.stderr)
         raise SystemExit(2)
@@ -1455,6 +1455,9 @@ def reset_manager_password(email: str) -> None:
     password = getpass("New manager password (12+ characters): ")
     if len(password) < 12:
         print("Password must be at least 12 characters.", file=sys.stderr)
+        raise SystemExit(2)
+    if verify_password(password, user["password_hash"]):
+        print("New password must be different from the current password.", file=sys.stderr)
         raise SystemExit(2)
 
     with connect_db() as db:

@@ -241,7 +241,7 @@ function renderShell() {
   const sectionList = sectionsForUser();
   const imageCarousel = currentUser.role === "parent" ? renderRegionalCarousel() : "";
   app.innerHTML = `<aside class="sidebar"><a class="logo" href="/"><span class="logo-symbol">R</span><span>ReRa<span class="logo-dot">.</span></span></a><div class="sidebar-identity"><div class="avatar">${escapeHtml(initials)}</div><div><strong>${escapeHtml(currentUser.name)}</strong><span>${escapeHtml(persona)}</span></div></div><p class="side-label">${escapeHtml(persona)} menu</p><nav class="side-nav" aria-label="${escapeHtml(persona)} menu">${sectionList.map(section => `<button class="${section === activeSection ? "active" : ""}" data-section="${escapeHtml(section)}" aria-label="${escapeHtml(section)}" title="${escapeHtml(section)}" aria-current="${section === activeSection ? "page" : "false"}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">${navIcon(section)}</svg>${escapeHtml(section)}</button>`).join("")}</nav><div class="sidebar-foot"><div class="region-card"><span>REGIONAL NETWORK</span><strong>${escapeHtml(currentUser.country)} · ${escapeHtml(currentUser.curriculum)}</strong><div class="region-flags"><span>RW</span><span>KE</span><span>UG</span><span>TZ</span></div></div></div></aside>
-    <main class="app-main"><header class="topbar"><div class="account-identity"><div class="avatar">${escapeHtml(initials)}</div><div class="account-copy"><strong>${escapeHtml(currentUser.name)}</strong><span>${escapeHtml(persona)} · ${escapeHtml(activeSection)}</span></div></div><div class="top-actions">${currentUser.role === "parent" ? `<nav class="portal-switch" aria-label="Family or learner view"><button class="${learnerView ? "" : "active"}" data-action="parent-view">Family</button><button class="${learnerView ? "active" : ""}" data-action="learner-view">Learner</button></nav>` : `<span class="tag">${escapeHtml(persona)} portal</span>`}<button class="icon-btn" data-action="logout" aria-label="Sign out" title="Sign out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 17l5-5-5-5m5 5H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg></button></div></header><div class="app-content" id="pageContent">${imageCarousel}${renderSection()}</div></main>`;
+    <main class="app-main"><header class="topbar"><div class="account-identity"><div class="avatar">${escapeHtml(initials)}</div><div class="account-copy"><strong>${escapeHtml(currentUser.name)}</strong><span>${escapeHtml(persona)} · ${escapeHtml(activeSection)}</span></div></div><div class="top-actions">${currentUser.roles?.length > 1 ? `<nav class="portal-switch" aria-label="Account role"><button class="${currentUser.role === "parent" ? "active" : ""}" data-action="switch-role" data-role="parent">Parent</button><button class="${currentUser.role === "manager" ? "active" : ""}" data-action="switch-role" data-role="manager">Manager</button></nav>` : currentUser.role === "parent" ? `<nav class="portal-switch" aria-label="Family or learner view"><button class="${learnerView ? "" : "active"}" data-action="parent-view">Family</button><button class="${learnerView ? "active" : ""}" data-action="learner-view">Learner</button></nav>` : `<span class="tag">${escapeHtml(persona)} portal</span>`}<button class="icon-btn" data-action="logout" aria-label="Sign out" title="Sign out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 17l5-5-5-5m5 5H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg></button></div></header><div class="app-content" id="pageContent">${imageCarousel}${renderSection()}</div></main>`;
   if (currentUser.role === "manager") $("managerMap")?.closest("article.panel")?.remove();
   decorateDashboardCards(app);
   decorateButtons(app);
@@ -413,7 +413,12 @@ function managerRecommendationCards(requestId) {
 
 function managerTeamPanel() {
   const canAddManager = managers.length < 3;
-  return `<section class="panel"><div class="panel-head"><div><h2>Manager team</h2><p>${managers.length} of 3 manager accounts. Managers can add another manager until the limit is reached.</p></div>${canAddManager ? `<button class="button button-compact" data-action="manager-new">Add manager</button>` : `<span class="tag">Maximum reached</span>`}</div><div class="tutor-list">${managers.map(manager => `<div class="tutor-row"><span class="tutor-avatar">${initials(manager.name)}</span><div class="tutor-info"><strong>${escapeHtml(manager.name)}</strong><span>${escapeHtml(manager.email)}</span></div><span class="status verified">Manager</span></div>`).join("")}</div></section>`;
+  return `<section class="panel"><div class="panel-head"><div><h2>Manager team</h2><p>${managers.length} of 3 manager accounts. Managers can add another manager until the limit is reached.</p></div>${canAddManager ? `<button class="button button-compact" data-action="manager-new">Add manager</button>` : `<span class="tag">Maximum reached</span>`}</div><div class="tutor-list">${managers.map(manager => {
+    let roles = [];
+    try { roles = JSON.parse(manager.roles || "[]"); } catch {}
+    const hasParentRole = roles.includes("parent");
+    return `<div class="tutor-row"><span class="tutor-avatar">${initials(manager.name)}</span><div class="tutor-info"><strong>${escapeHtml(manager.name)}</strong><span>${escapeHtml(manager.email)}</span></div>${hasParentRole ? `<span class="status verified">Manager + Parent</span>` : `<button class="match-button" data-action="manager-enable-parent" data-manager="${manager.id}">Enable parent role</button>`}</div>`;
+  }).join("")}</div></section>`;
 }
 
 function managerInterestPanel() {
@@ -908,7 +913,19 @@ function bindResourceFilters() {
 async function handleAction(action) {
   const name = action.dataset.action;
   try {
-    if (name === "logout") {
+    if (name === "switch-role") {
+      await api("/api/switch-role", { method: "POST", body: JSON.stringify({ role: action.dataset.role }) });
+      activeSection = null;
+      await refreshData();
+      render();
+    } else if (name === "manager-enable-parent") {
+      const manager = managers.find(item => String(item.id) === String(action.dataset.manager));
+      if (!manager) return;
+      await api(`/api/managers/${manager.id}/roles`, { method: "POST", body: JSON.stringify({ roles: ["manager", "parent"] }) });
+      await refreshData();
+      render();
+      showToast("Parent role enabled for this manager.");
+    } else if (name === "logout") {
       await api("/api/logout", { method: "POST", body: "{}" });
       window.location.assign("/");
     } else if (name === "parent-view" || name === "learner-view") {
