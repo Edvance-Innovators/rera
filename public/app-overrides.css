@@ -125,6 +125,23 @@
 .dashboard-page .panel-head{background:linear-gradient(90deg,#ffffff5c,transparent)}
 .dashboard-page .request-card,.dashboard-page .offer-card,.dashboard-page .family-request,.dashboard-page .family-learner{border-color:#ffffff9c;background-color:#ffffff50;backdrop-filter:blur(12px) saturate(130%);-webkit-backdrop-filter:blur(12px) saturate(130%)}
 .dashboard-page .request-card,.dashboard-page .offer-card{border:1px solid #ffffff8c;border-radius:9px;box-shadow:0 4px 14px #40315b0a}
+.dashboard-page .educator-offers-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.dashboard-page .educator-offers-panel{display:grid;gap:12px}
+.dashboard-page .educator-offer-card{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px;border:1px solid #e7e2ef;border-radius:14px;background:#fff}
+.dashboard-page .educator-offer-main{min-width:0}
+.dashboard-page .educator-offer-main h3{margin:7px 0 5px;font-size:16px}
+.dashboard-page .educator-offer-main p{margin:3px 0;color:#716984;font-size:12px}
+.dashboard-page .educator-offer-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.dashboard-page .educator-offers-section-title{display:flex;align-items:center;gap:8px;margin-top:8px}
+.dashboard-page .educator-offers-section-title h2{margin:0;font-size:18px}
+.dashboard-page .educator-offers-section-title span{min-width:24px;padding:3px 8px;border-radius:999px;background:#ede8f4;text-align:center}
+.dashboard-page .educator-action-grid{display:grid;gap:10px;padding:16px}
+.dashboard-page .learner-profile-summary{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.dashboard-page .learner-profile-summary div{display:grid}
+.dashboard-page .offer-detail-list{display:grid;grid-template-columns:minmax(90px,140px) 1fr;gap:8px 14px;margin:0}
+.dashboard-page .offer-detail-list dt{color:#716984;font-weight:700}
+.dashboard-page .offer-detail-list dd{margin:0}
+@media(max-width:720px){.dashboard-page .educator-offers-toolbar{align-items:flex-start}.dashboard-page .educator-offer-card{align-items:flex-start;flex-direction:column}.dashboard-page .educator-offer-actions{justify-content:flex-start;width:100%}}
 .dashboard-page .empty,.dashboard-page .privacy-note,.dashboard-page .map-notice{border-color:#ffffffa8;background:#ffffff66;backdrop-filter:blur(12px) saturate(130%);-webkit-backdrop-filter:blur(12px) saturate(130%)}
 .dashboard-page .filter-row,.dashboard-page .map-actions{border-radius:8px;background:#ffffff4d}
 .dashboard-page .form-control{border-color:#e4dcef;background:#ffffffc9}

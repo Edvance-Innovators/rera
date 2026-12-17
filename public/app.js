@@ -75,6 +75,7 @@ let learnerView = false;
 let dashboardSlideIndex = 0;
 let dashboardSlideTimer;
 let dashboardSlidePaused = false;
+let educatorOffersView = "list";
 
 const learningEnvironments = window.reraLearningEnvironments;
 
@@ -249,7 +250,7 @@ function renderShell() {
   bindResourceFilters();
   startDashboardCarousel();
   if (currentUser.role === "manager" && ["Overview", "Learning requests"].includes(activeSection)) setTimeout(initManagerMap, 40);
-  if (currentUser.role === "teacher") setTimeout(initTeacherMap, 40);
+  if (currentUser.role === "teacher" && (activeSection === "Teaching home" || (activeSection === "Job offers" && educatorOffersView === "map"))) setTimeout(initTeacherMap, 40);
 }
 
 function decorateDashboardCards(root) {
@@ -549,11 +550,43 @@ function learnerViewPage() {
   return `${heading(mainStudent ? `Learning space for ${escapeHtml(mainStudent.name)}.` : "Your learner space.", "A family-managed view of upcoming learning, resources and goals.")}<div class="privacy-note">This learner view uses your parent's family account. A separate child login is not enabled in this prototype.</div>${mainStudent ? `<section class="info-grid"><article class="info-card"><h3>Academic level</h3><div class="big">${escapeHtml(mainStudent.level)} · ${escapeHtml(mainStudent.grade)}</div><p>${escapeHtml(mainStudent.curriculum)} · ${escapeHtml(mainStudent.country)}</p></article><article class="info-card"><h3>Learning requests</h3><div class="big">${requests.length}</div><p>Requests managed by your family</p></article><article class="info-card"><h3>Study materials</h3><div class="big">${resources.length}</div><p>Resources for your curriculum</p></article></section>` : `<section class="panel"><div class="empty">Ask your parent or guardian to add a learner profile to this family account.</div></section>`}<section class="app-grid"><article class="panel"><div class="panel-head"><div><h2>My learning plan</h2><p>Requests and progress managed with your family.</p></div></div>${requests.length ? requests.map(request => `<div class="request-card"><div class="request-card-head"><strong>${escapeHtml(request.subject)} · ${escapeHtml(request.level)} ${escapeHtml(request.grade)}</strong><span class="status ${escapeHtml(request.status.toLowerCase())}">${escapeHtml(request.status)}</span></div><p>${escapeHtml(request.curriculum)} · ${escapeHtml(request.mode)} · ${escapeHtml(request.availability)}</p></div>`).join("") : `<div class="empty">Your learning plan will show here.</div>`}</article>${resourceRepository(resources, "curriculum", true)}</section>`;
 }
 
-function teacherView() {
-  const offers = pitches.filter(pitch => pitch.pitch_status === "Offered");
-  const interestStatus = request => request.interest_status === "Pending" ? "Waiting for manager review"
+function interestStatus(request) {
+  return request.interest_status === "Pending" ? "Waiting for manager review"
     : request.interest_status === "Approved" ? "Manager approved; offer sent"
       : request.interest_status === "Declined" ? "Previously reviewed" : "";
+}
+
+function teacherTeachingHomeView() {
+  const offers = pitches.filter(pitch => pitch.pitch_status === "Offered");
+  const upcoming = [...lessons].sort((left, right) => `${left.lesson_date} ${left.start_time}`.localeCompare(`${right.lesson_date} ${right.start_time}`)).slice(0, 4);
+  return `${heading(`Good to see you, ${escapeHtml(currentUser.name)}.`, "Your teaching overview, upcoming lessons and availability.")}<section class="info-grid">
+    <article class="info-card"><h3>Application status</h3><div class="big">${currentUser.verified ? "Verified" : "In review"}</div><p>${currentUser.verified ? "Your profile is eligible for matching." : "A ReRa manager must verify your profile."}</p></article>
+    <article class="info-card"><h3>Nearby opportunities</h3><div class="big">${nearbyRequests.length}</div><p>Open requests matching your profile</p></article>
+    <article class="info-card"><h3>Private offers</h3><div class="big">${offers.length}</div><p>Waiting for your response</p></article>
+  </section>
+  <section class="app-grid">
+    <article class="panel"><div class="panel-head"><div><h2>Upcoming lessons</h2><p>Your next confirmed sessions.</p></div><button class="text-button" data-action="open-timetable">View timetable</button></div>${upcoming.length ? `<div class="tutor-list">${upcoming.map(lesson => `<div class="tutor-row"><div class="tutor-info"><strong>${escapeHtml(lesson.subject)} · ${escapeHtml(lesson.lesson_date)}</strong><span>${escapeHtml(lesson.start_time)}–${escapeHtml(lesson.end_time)} · ${escapeHtml(lesson.learner_name || "Learner")}</span></div><span class="status confirmed">Scheduled</span></div>`).join("")}</div>` : `<div class="empty">No upcoming lessons are scheduled.</div>`}</article>
+    <article class="panel"><div class="panel-head"><div><h2>Teaching actions</h2><p>Keep your matching profile ready.</p></div></div><div class="educator-action-grid"><button class="button button-compact" data-action="open-job-offers">Browse offers</button><button class="button-light" data-action="teacher-location">Update teaching area</button><button class="button-light" data-action="open-teaching-profile">Update profile</button></div></article>
+  </section>
+  <section class="panel"><div class="panel-head"><div><h2>Weekly availability</h2><p>At-a-glance hours used for matching and scheduling.</p></div><button class="text-button" data-action="open-timetable">Manage timetable</button></div>${teacherAvailability.length ? `<div class="tutor-list">${teacherAvailability.slice(0, 6).map(slot => `<div class="tutor-row"><div class="tutor-info"><strong>${escapeHtml(slot.weekday)} · ${escapeHtml(slot.start_time)}–${escapeHtml(slot.end_time)}</strong><span>Repeats weekly</span></div></div>`).join("")}</div>` : `<div class="empty">No weekly availability has been added.</div>`}</section>`;
+}
+
+function teacherOffersView() {
+  const offers = pitches.filter(pitch => pitch.pitch_status === "Offered");
+  const nearbyCards = nearbyRequests.map(request => {
+    const status = interestStatus(request);
+    return `<article class="educator-offer-card"><div class="educator-offer-main"><span class="tag">Nearby opportunity</span><h3>${escapeHtml(request.subject)} · ${escapeHtml(request.level)}</h3><p>${escapeHtml(request.curriculum)} · ${escapeHtml(request.mode)} · ${escapeHtml(request.availability)}</p><p>Approximate area · within ${request.radius_km} km</p>${status ? `<span class="status">${escapeHtml(status)}</span>` : ""}</div><div class="educator-offer-actions"><button class="button-light" data-action="request-details" data-request="${request.id}">Details</button><button class="button-light" data-action="learner-profile" data-request="${request.id}">Learner profile</button>${request.interest_status ? "" : `<button class="button button-compact" data-action="request-interest" data-request="${request.id}">Ask manager</button>`}</div></article>`;
+  }).join("");
+  const privateCards = offers.map(offer => `<article class="educator-offer-card"><div class="educator-offer-main"><span class="tag">Private offer</span><h3>${escapeHtml(offer.subject)} · ${escapeHtml(offer.level)} ${escapeHtml(offer.grade)}</h3><p>${escapeHtml(offer.curriculum)} · ${escapeHtml(offer.location_label)}</p><p>${escapeHtml(offer.mode)} · ${escapeHtml(offer.availability)} · within ${offer.radius_km} km</p></div><div class="educator-offer-actions"><button class="button-light" data-action="offer-details" data-request="${offer.request_id}">Details</button><button class="button-light" data-action="learner-profile" data-pitch-request="${offer.request_id}">Learner profile</button><button class="button button-compact" data-action="offer-accept" data-request="${offer.request_id}">Accept</button><button class="button-light" data-action="offer-decline" data-request="${offer.request_id}">Decline</button></div></article>`).join("");
+  const listView = `${nearbyCards || `<div class="empty">No nearby opportunities match your profile.</div>`}${privateCards ? `<div class="educator-offers-section-title"><h2>Private offers</h2><span>${offers.length}</span></div>${privateCards}` : ""}`;
+  const mapView = !nearbyRequests.length
+    ? `<div class="empty">No nearby opportunities are available for map view.</div>`
+    : `<div class="map-container workflow-map-container"><div id="teacherMap" class="map workflow-map" aria-label="Map showing approximate areas of nearby learner offers"></div></div><div class="map-notice">Pins are approximate. Personal learner details are not shown before confirmation.</div>`;
+  return `${heading("Job offers.", "Browse nearby opportunities and private offers, then review learner details.")}<section class="educator-offers-toolbar" aria-label="Offer views"><div class="portal-switch"><button class="${educatorOffersView === "list" ? "active" : ""}" data-action="offers-view" data-view="list">List</button><button class="${educatorOffersView === "map" ? "active" : ""}" data-action="offers-view" data-view="map">Map</button></div><span class="tag">${nearbyRequests.length} nearby · ${offers.length} private</span></section><section class="panel educator-offers-panel">${educatorOffersView === "map" ? mapView : listView}</section>`;
+}
+
+function teacherView() {
+  const offers = pitches.filter(pitch => pitch.pitch_status === "Offered");
   const addressFields = [
     ["city", "City"], ["district", "District"], ["sector", "Sector"], ["cell", "Cell"],
     ["street", "Street name / number"], ["house_number", "House number (optional)"],
@@ -588,7 +621,7 @@ function otherSectionView() {
   }
   if (currentUser.role === "teacher") {
     if (activeSection === "Timetable") return teacherTimetableView();
-    if (activeSection === "Job offers") return teacherView();
+    if (activeSection === "Job offers") return teacherOffersView();
     if (activeSection === "Teaching profile") return teacherView();
     if (activeSection === "My materials") return `${heading("Materials you share.", "Upload PDF resources aligned to the curricula you teach.", `<button class="button button-compact" data-action="resource-new">Add PDF</button>`)}${resourceRepository(resources, "material", false)}`;
     if (activeSection === "Curriculum repository") return `${heading("Teach to the local syllabus.", "Browse official country and curriculum references.")}${resourceRepository(resources, "curriculum", true)}`;
@@ -615,7 +648,7 @@ function feedbackSection() {
 
 function renderSection() {
   if (currentUser.role === "manager") return activeSection === "Overview" ? managerView() : otherSectionView();
-  if (currentUser.role === "teacher") return activeSection === "Teaching home" ? teacherView() : otherSectionView();
+  if (currentUser.role === "teacher") return activeSection === "Teaching home" ? teacherTeachingHomeView() : otherSectionView();
   if (learnerView) return activeSection === "My learning" ? learnerViewPage() : otherSectionView();
   return activeSection === "Family overview" ? parentView() : otherSectionView();
 }
@@ -913,7 +946,31 @@ function bindResourceFilters() {
 async function handleAction(action) {
   const name = action.dataset.action;
   try {
-    if (name === "switch-role") {
+    if (name === "offers-view") {
+      educatorOffersView = action.dataset.view === "map" ? "map" : "list";
+      render();
+    } else if (name === "open-job-offers") {
+      activeSection = "Job offers";
+      render();
+    } else if (name === "open-timetable") {
+      activeSection = "Timetable";
+      render();
+    } else if (name === "open-teaching-profile") {
+      activeSection = "Teaching profile";
+      render();
+    } else if (name === "request-details" || name === "learner-profile" || name === "offer-details") {
+      const requestId = Number(action.dataset.request || action.dataset.pitchRequest);
+      const nearby = nearbyRequests.find(item => String(item.id) === String(requestId));
+      const offer = pitches.find(item => String(item.request_id) === String(requestId));
+      const record = nearby || offer;
+      if (!record) return showToast("Offer details are no longer available.");
+      const profile = name === "learner-profile";
+      $("detailTitle").textContent = profile ? "Learner profile" : "Offer details";
+      $("detailBody").innerHTML = profile
+        ? `<div class="learner-profile-summary"><span class="tutor-avatar">L</span><div><strong>${escapeHtml(record.learner_name || "Private learner profile")}</strong><span>${escapeHtml(record.level || "")}${record.grade ? ` · ${escapeHtml(record.grade)}` : ""}</span></div></div><dl class="offer-detail-list"><dt>Curriculum</dt><dd>${escapeHtml(record.curriculum || "")}</dd><dt>Subject</dt><dd>${escapeHtml(record.subject || "")}</dd><dt>Goal</dt><dd>${escapeHtml(record.goal || "Shared after the match is confirmed.")}</dd></dl>`
+        : `<dl class="offer-detail-list"><dt>Subject</dt><dd>${escapeHtml(record.subject || "")}</dd><dt>Level</dt><dd>${escapeHtml(record.level || "")}${record.grade ? ` · ${escapeHtml(record.grade)}` : ""}</dd><dt>Curriculum</dt><dd>${escapeHtml(record.curriculum || "")}</dd><dt>Format</dt><dd>${escapeHtml(record.mode || "")}</dd><dt>Availability</dt><dd>${escapeHtml(record.availability || "")}</dd><dt>Area</dt><dd>${escapeHtml(record.location_label || "Approximate nearby area")}</dd><dt>Goal</dt><dd>${escapeHtml(record.goal || "Not provided")}</dd></dl>`;
+      $("detailDialog").showModal();
+    } else if (name === "switch-role") {
       await api("/api/switch-role", { method: "POST", body: JSON.stringify({ role: action.dataset.role }) });
       activeSection = null;
       await refreshData();

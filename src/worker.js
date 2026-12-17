@@ -403,8 +403,8 @@ function getStoreData(request, state, url) {
     if (user.latitude == null || user.longitude == null) {
       return response({ error: "Add your teaching-area pin to find nearby learners" }, 400);
     }
-    const candidates = rows(state, `SELECT r.id, r.country, r.curriculum, r.level, r.subject,
-      r.latitude, r.longitude, r.radius_km, r.mode, r.availability, r.created_at
+    const candidates = rows(state, `SELECT r.id, r.country, r.curriculum, r.level, r.grade, r.subject, r.goal,
+      r.location_label, r.latitude, r.longitude, r.radius_km, r.mode, r.availability, r.created_at
       FROM learning_requests r WHERE r.status = 'Matching' AND r.latitude IS NOT NULL AND r.longitude IS NOT NULL
       AND r.country = ? AND r.curriculum = ? ORDER BY r.created_at DESC`, user.country, user.curriculum);
     const subjects = user.subject_keys;
@@ -419,7 +419,10 @@ function getStoreData(request, state, url) {
       country: request.country,
       curriculum: request.curriculum,
       level: request.level,
+      grade: request.grade,
       subject: request.subject,
+      goal: request.goal,
+      location_label: request.location_label,
       latitude: Math.round(request.latitude * 10) / 10,
       longitude: Math.round(request.longitude * 10) / 10,
       radius_km: request.radius_km,
@@ -490,8 +493,10 @@ function getStoreData(request, state, url) {
   if (url.pathname === "/api/pitches") {
     if (user.role === "teacher") {
       return response(rows(state, `SELECT p.request_id, p.status AS pitch_status, r.country, r.curriculum, r.level,
-        r.grade, r.subject, r.location_label, r.radius_km, r.mode, r.availability, r.goal
+        r.grade, r.subject, r.location_label, r.radius_km, r.mode, r.availability, r.goal,
+        CASE WHEN p.status = 'Accepted' THEN s.name ELSE NULL END AS learner_name
         FROM pitches p JOIN learning_requests r ON r.id = p.request_id
+        JOIN students s ON s.id = r.student_id
         WHERE p.teacher_id = ? ORDER BY p.created_at DESC`, user.id));
     }
     if (user.role === "parent") {
