@@ -1045,6 +1045,28 @@ async function handleStoreRequest(request, state, env) {
   const url = new URL(request.url);
   if (!["POST", "GET"].includes(request.method)) return response({ error: "Method not allowed" }, 405);
 
+  if (url.pathname === "/api/manager/grant-roles" && request.method === "POST") {
+    if (!env.MANAGER_ADMIN_TOKEN) return response({ error: "Manager role administration is not configured" }, 404);
+    const authorization = request.headers.get("Authorization") || "";
+    const providedToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    if (!constantTimeEqual(providedToken, env.MANAGER_ADMIN_TOKEN)) {
+      return response({ error: "Manager role administration is not available" }, 404);
+    }
+    const body = await json(request);
+    const email = String(body.email || "").trim().toLowerCase();
+    const roles = Array.isArray(body.roles) ? [...new Set(body.roles.map(role => String(role)))] : [];
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return response({ error: "Enter a valid account email" }, 400);
+    if (!roles.includes("manager") || roles.some(role => !["manager", "parent"].includes(role))) {
+      return response({ error: "Roles must include manager and may include parent" }, 400);
+    }
+    const account = rows(state, "SELECT id, role, roles FROM users WHERE email = ?", email)[0];
+    if (!account) return response({ error: "Account not found" }, 404);
+    const mergedRoles = [...new Set([account.role, ...parseArray(account.roles), ...roles])];
+    state.storage.sql.exec("UPDATE users SET roles = ? WHERE id = ?", JSON.stringify(mergedRoles), account.id);
+    state.storage.sql.exec("DELETE FROM sessions WHERE user_id = ?", account.id);
+    return response({ ok: true, email, roles: mergedRoles });
+  }
+
   if (url.pathname === "/api/switch-role" && request.method === "POST") {
     const access = requireUser(request, state);
     if (access.error) return access.error;
