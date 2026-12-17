@@ -47,6 +47,7 @@ const authDialog = document.getElementById("authDialog");
 const authForm = document.getElementById("authForm");
 const nearbyDialog = document.getElementById("nearbyDialog");
 let authMode = "signup";
+let passwordResetToken = "";
 let toastTimer;
 let heroSlideIndex = 0;
 let heroSlideTimer;
@@ -366,26 +367,38 @@ async function updateTeacherSubjectOptions() {
 }
 
 function setAuthMode(mode) {
-  authMode = mode === "login" ? "login" : "signup";
+  authMode = ["signup", "login", "forgot", "reset"].includes(mode) ? mode : "signup";
   const signup = authMode === "signup";
-  document.getElementById("authTitle").textContent = signup ? "Create your account" : "Welcome back";
-  document.getElementById("authEyebrow").textContent = signup ? "Welcome to ReRa" : "Your learning community";
-  setButtonLabel(document.getElementById("authSubmit"), signup ? "Create account" : "Sign in");
+  const login = authMode === "login";
+  const forgot = authMode === "forgot";
+  const reset = authMode === "reset";
+  document.getElementById("authTitle").textContent = signup ? "Create your account" : login ? "Welcome back" : forgot ? "Forgot your password?" : "Reset your password";
+  document.getElementById("authEyebrow").textContent = signup ? "Welcome to ReRa" : "Your account";
+  setButtonLabel(document.getElementById("authSubmit"), signup ? "Create account" : login ? "Sign in" : forgot ? "Send reset link" : "Reset password");
+  document.getElementById("password").required = !forgot;
   document.getElementById("authSwitch").innerHTML = signup
     ? 'Already have an account? <button type="button" data-auth-mode="login">Sign in</button>'
-    : 'New to ReRa? <button type="button" data-auth-mode="signup">Create an account</button>';
-  document.getElementById("password").autocomplete = signup ? "new-password" : "current-password";
-  document.getElementById("password").minLength = signup ? 12 : 1;
-  document.getElementById("passwordHint").hidden = !signup;
-  document.getElementById("passwordConfirmField").hidden = !signup;
-  document.getElementById("passwordConfirm").disabled = !signup;
-  document.getElementById("passwordConfirm").required = signup;
+    : login
+      ? 'New to ReRa? <button type="button" data-auth-mode="signup">Create an account</button><br><button type="button" data-auth-mode="forgot">Forgot password?</button>'
+      : '<button type="button" data-auth-mode="login">Back to sign in</button>';
+  document.getElementById("password").autocomplete = signup || reset ? "new-password" : "current-password";
+  document.getElementById("password").minLength = signup || reset ? 12 : 1;
+  document.getElementById("passwordHint").hidden = !(signup || reset);
+  document.getElementById("passwordConfirmField").hidden = !(signup || reset);
+  document.getElementById("passwordConfirm").disabled = !(signup || reset);
+  document.getElementById("passwordConfirm").required = signup || reset;
   document.getElementById("passwordMatch").textContent = "";
   document.getElementById("nameField").hidden = !signup;
   document.getElementById("name").required = signup;
   document.getElementById("signupFields").hidden = !signup;
   document.querySelectorAll("#signupFields input, #signupFields select").forEach(input => input.disabled = !signup);
   document.getElementById("authTabs").hidden = !signup;
+  const emailField = document.getElementById("email").closest(".form-field");
+  emailField.hidden = reset;
+  document.getElementById("email").required = !reset;
+  document.querySelector(".password-visibility").hidden = forgot;
+  document.getElementById("password").closest(".form-field").hidden = forgot;
+  document.getElementById("passwordConfirmField").hidden = forgot || (!signup && !reset);
   document.querySelectorAll("[data-auth-mode]").forEach(button => button.classList.toggle("selected", button.dataset.authMode === authMode));
   document.getElementById("subjectField").hidden = signup && document.querySelector("input[name=role]:checked").value !== "teacher";
   document.getElementById("levelField").hidden = signup && document.querySelector("input[name=role]:checked").value !== "teacher";
@@ -504,7 +517,7 @@ const passwordConfirmInput = document.getElementById("passwordConfirm");
 const passwordMatch = document.getElementById("passwordMatch");
 
 function updatePasswordConfirmation() {
-  if (authMode !== "signup" || !passwordConfirmInput.value) {
+  if (!["signup", "reset"].includes(authMode) || !passwordConfirmInput.value) {
     passwordMatch.textContent = "";
     passwordConfirmInput.setCustomValidity("");
     return;
@@ -580,26 +593,36 @@ if (new URLSearchParams(window.location.search).has("verify-email")) {
     });
 }
 
+if (new URLSearchParams(window.location.search).has("reset-password")) {
+  passwordResetToken = new URLSearchParams(window.location.search).get("reset-password") || "";
+  openAuth("reset");
+}
+
 authForm.addEventListener("submit", async event => {
   event.preventDefault();
   const error = document.getElementById("authError");
   const submit = document.getElementById("authSubmit");
   error.hidden = true;
   updatePasswordConfirmation();
-  if (authMode === "signup" && passwordInput.value !== passwordConfirmInput.value) {
+  if (["signup", "reset"].includes(authMode) && passwordInput.value !== passwordConfirmInput.value) {
     error.textContent = "Passwords do not match.";
     error.hidden = false;
     passwordConfirmInput.focus();
     return;
   }
   submit.disabled = true;
-  setButtonLabel(submit, authMode === "signup" ? "Creating account…" : "Signing in…");
+  setButtonLabel(submit, authMode === "signup" ? "Creating account…" : authMode === "forgot" ? "Sending…" : authMode === "reset" ? "Resetting…" : "Signing in…");
   const form = new FormData(authForm);
   const payload = authMode === "signup"
     ? { name: form.get("name"), email: form.get("email"), password: form.get("password"), password_confirm: form.get("passwordConfirm"), role: form.get("role"), country: form.get("country"), curriculum: form.get("curriculum"), subjects: [...document.getElementById("subjects").selectedOptions].map(option => option.value), levels: [...document.getElementById("levels").selectedOptions].map(option => option.value) }
-    : { email: form.get("email"), password: form.get("password") };
+    : authMode === "forgot"
+      ? { email: form.get("email") }
+      : authMode === "reset"
+        ? { token: passwordResetToken, password: form.get("password"), password_confirm: form.get("passwordConfirm") }
+        : { email: form.get("email"), password: form.get("password") };
   try {
-    const response = await fetch(`/api/${authMode}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), credentials: "same-origin" });
+    const authEndpoint = authMode === "forgot" ? "forgot-password" : authMode === "reset" ? "reset-password" : authMode;
+    const response = await fetch(`/api/${authEndpoint}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), credentials: "same-origin" });
     const responseText = await response.text();
     let result;
     try {
@@ -609,6 +632,22 @@ authForm.addEventListener("submit", async event => {
     }
     if (!result) throw new Error("The server returned an empty response. Please try again.");
     if (!response.ok) throw new Error(result.error || "Could not complete your request.");
+    if (authMode === "forgot") {
+      error.textContent = result.message || "If an account exists for this email, a password reset link has been sent.";
+      error.hidden = false;
+      submit.disabled = false;
+      setButtonLabel(submit, "Send reset link");
+      return;
+    }
+    if (authMode === "reset") {
+      error.textContent = result.message || "Password reset.";
+      error.hidden = false;
+      submit.disabled = false;
+      setButtonLabel(submit, "Reset password");
+      window.history.replaceState(null, "", window.location.pathname);
+      passwordResetToken = "";
+      return;
+    }
     if (authMode === "signup" && result.verification_required) {
       authForm.querySelectorAll(".form-field, .password-visibility, #signupFields, #authSubmit, #authSwitch").forEach(element => element.hidden = true);
       submit.hidden = true;
@@ -630,6 +669,6 @@ authForm.addEventListener("submit", async event => {
     error.textContent = reason.message;
     error.hidden = false;
     submit.disabled = false;
-    setButtonLabel(submit, authMode === "signup" ? "Create account" : "Sign in");
+    setButtonLabel(submit, authMode === "signup" ? "Create account" : authMode === "forgot" ? "Send reset link" : authMode === "reset" ? "Reset password" : "Sign in");
   }
 });

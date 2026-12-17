@@ -26,6 +26,8 @@ export class ReraStore {
       const userColumns = this.state.storage.sql.exec("PRAGMA table_info(users)").toArray();
       const userColumnNames = new Set(userColumns.map(column => column.name));
       for (const [name, definition] of [
+        ["reset_token_hash", "TEXT"],
+        ["reset_expires_at", "TEXT"],
         ["subjects", "TEXT NOT NULL DEFAULT '[]'"],
         ["levels", "TEXT NOT NULL DEFAULT '[]'"],
         ["address_city", "TEXT NOT NULL DEFAULT ''"],
@@ -923,6 +925,11 @@ async function hashPassword(password, saltHex) {
   return { salt: bytesToHex(salt), hash: bytesToHex(bits) };
 }
 
+async function hashResetToken(token) {
+  const bits = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return bytesToHex(bits);
+}
+
 function constantTimeEqual(left, right) {
   const encoder = new TextEncoder();
   const leftBytes = encoder.encode(left);
@@ -980,9 +987,105 @@ async function sendVerificationEmail(env, email, verificationUrl) {
   return { sent: true };
 }
 
+async function sendPasswordResetEmail(env, email, resetUrl) {
+  const missingSettings = [];
+  if (!env.RESEND_API_KEY) missingSettings.push("RESEND_API_KEY");
+  if (!env.MAIL_FROM) missingSettings.push("MAIL_FROM");
+  if (missingSettings.length) {
+    return {
+      sent: false,
+      error: `Email service is not configured (missing ${missingSettings.join(" and ")}). Contact the ReRa administrator.`,
+    };
+  }
+
+  let mail;
+  try {
+    mail = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: env.MAIL_FROM,
+        to: [email],
+        subject: "Reset your ReRa password",
+        html: `<p>A password reset was requested for your ReRa account.</p><p><a href="${resetUrl}">Reset my password</a></p><p>This link expires in one hour. If you did not request it, you can ignore this email.</p>`,
+      }),
+    });
+  } catch {
+    return { sent: false, error: "Could not reach Resend. Please try again." };
+  }
+
+  if (!mail.ok) {
+    console.error(`Resend rejected a password reset email with HTTP ${mail.status}`);
+    return { sent: false, error: `Resend rejected the password reset email (HTTP ${mail.status}).` };
+  }
+  return { sent: true };
+}
+
 async function handleStoreRequest(request, state, env) {
   const url = new URL(request.url);
   if (!["POST", "GET"].includes(request.method)) return response({ error: "Method not allowed" }, 405);
+
+  const managerPasswordResetMatch = url.pathname.match(/^\/api\/managers\/(\d+)\/password$/);
+  if (managerPasswordResetMatch && request.method === "POST") {
+    const access = requireUser(request, state, ["manager"]);
+    if (access.error) return access.error;
+    const body = await json(request);
+    const password = String(body.password || "");
+    const passwordConfirm = String(body.password_confirm || "");
+    if (password.length < 12 || password.length > 256) return response({ error: "Use a password between 12 and 256 characters" }, 400);
+    if (passwordConfirm && password !== passwordConfirm) return response({ error: "Passwords do not match" }, 400);
+    const target = rows(state, "SELECT id, role FROM users WHERE id = ?", Number(managerPasswordResetMatch[1]))[0];
+    if (!target || target.role !== "manager") return response({ error: "Manager account not found" }, 404);
+    const derived = await hashPassword(password);
+    state.storage.sql.exec(
+      "UPDATE users SET password_salt = ?, password_hash = ?, reset_token_hash = NULL, reset_expires_at = NULL WHERE id = ?",
+      derived.salt, derived.hash, target.id,
+    );
+    state.storage.sql.exec("DELETE FROM sessions WHERE user_id = ?", target.id);
+    return response({ ok: true, message: "Manager password reset. The account must sign in again." });
+  }
+
+  if (url.pathname === "/api/forgot-password" && request.method === "POST") {
+    const body = await json(request);
+    const email = String(body.email || "").trim().toLowerCase();
+    const account = rows(state, "SELECT id, email, email_verified FROM users WHERE email = ?", email)[0];
+    if (account && account.email_verified) {
+      const resetToken = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+      const resetTokenHash = await hashResetToken(resetToken);
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      state.storage.sql.exec(
+        "UPDATE users SET reset_token_hash = ?, reset_expires_at = ? WHERE id = ?",
+        resetTokenHash, expiresAt, account.id,
+      );
+      const resetUrl = `${env.PUBLIC_APP_URL || url.origin}/?reset-password=${encodeURIComponent(resetToken)}`;
+      await sendPasswordResetEmail(env, account.email, resetUrl);
+    }
+    return response({ ok: true, message: "If an account exists for this email, a password reset link has been sent." });
+  }
+
+  if (url.pathname === "/api/reset-password" && request.method === "POST") {
+    const body = await json(request);
+    const token = String(body.token || "");
+    const password = String(body.password || "");
+    const passwordConfirm = String(body.password_confirm || "");
+    if (!token) return response({ error: "The password reset link is invalid" }, 400);
+    if (password.length < 12 || password.length > 256) return response({ error: "Use a password between 12 and 256 characters" }, 400);
+    if (passwordConfirm && password !== passwordConfirm) return response({ error: "Passwords do not match" }, 400);
+    const tokenHash = await hashResetToken(token);
+    const account = rows(
+      state,
+      "SELECT id FROM users WHERE reset_token_hash = ? AND reset_expires_at > ?",
+      tokenHash, new Date().toISOString(),
+    )[0];
+    if (!account) return response({ error: "This password reset link is invalid or has expired" }, 400);
+    const derived = await hashPassword(password);
+    state.storage.sql.exec(
+      "UPDATE users SET password_salt = ?, password_hash = ?, reset_token_hash = NULL, reset_expires_at = NULL WHERE id = ?",
+      derived.salt, derived.hash, account.id,
+    );
+    state.storage.sql.exec("DELETE FROM sessions WHERE user_id = ?", account.id);
+    return response({ ok: true, message: "Password reset. You can sign in with your new password." });
+  }
 
   if (url.pathname === "/api/manager/bootstrap" && request.method === "POST") {
     if (!env.MANAGER_SETUP_TOKEN || env.MANAGER_SETUP_TOKEN.length < 64) {

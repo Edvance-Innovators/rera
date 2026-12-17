@@ -128,3 +128,21 @@ Public signup intentionally supports only parent and teacher accounts. To create
    ```
 
 The endpoint is locked after a manager exists, even if the setup secret is left configured. To retry before a manager has been created, keep the setup secret available and resolve any reported input or deployment error. This creates a manager in the deployed Worker store, not the separate local SQLite database.
+
+## Resetting passwords
+
+Every confirmed ReRa account, including manager accounts, can use **Forgot password** on the sign-in dialog. The account receives a one-hour reset link through Resend.
+
+The password-reset API is:
+
+- `POST /api/forgot-password` with `{ "email": "..." }`
+- `POST /api/reset-password` with `{ "token": "...", "password": "...", "password_confirm": "..." }`
+
+The forgot-password response is intentionally the same whether or not the email belongs to an account. Reset links are single-use and reset invalidates existing sessions for that account.
+
+A signed-in manager can also reset another manager's password with:
+
+```text
+POST /api/managers/{id}/password
+{ "password": "...", "password_confirm": "..." }
+```
